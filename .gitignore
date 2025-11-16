@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+app/static/uploads/
+backup/*.db
+*.db
+.env
+prism.db

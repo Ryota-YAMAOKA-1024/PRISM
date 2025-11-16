@@ -1,0 +1,6 @@
+{
+  "typeCheckingMode": "basic",
+  "reportGeneralTypeIssues": "none",
+  "reportArgumentType": "none",
+  "reportIncompatibleVariableOverride": "none"
+}

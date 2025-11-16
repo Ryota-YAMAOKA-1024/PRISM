@@ -1,0 +1,7 @@
+nicegui
+fastapi
+sqlmodel
+sqlalchemy
+uvicorn
+python-multipart
+python-dotenv

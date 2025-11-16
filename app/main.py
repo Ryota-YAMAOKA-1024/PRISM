@@ -118,6 +118,7 @@ def init_db():
         d("DEBUG sqlite_version:", ver)
 
 init_db()
+os.system("python backup/auto_backup.py")
 
 session_state = {"user": None}
 

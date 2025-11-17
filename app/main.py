@@ -105,9 +105,10 @@ def init_db():
 
     # 既存ユーザーの投入はこれまでどおりセッションでOK
     with Session(engine) as s:
-        for name, pw in [("Ray", "raypass"), ("Reflection", "refpass")]:
+        for name in ["Ryota", "Koharu"]:
             exists = s.exec(select(User).where(User.name == name)).first()
             if not exists:
+                pw = "lighthouse0615"
                 s.add(User(name=name, passhash=hashlib.sha256(pw.encode()).hexdigest()))
         s.commit()
         
@@ -303,8 +304,14 @@ def list_favorites_posts(user: str):
 # --- Inbox helpers -----------------------------------------------------------
 
 def _counterpart(name: str) -> str:
-    """Return counterpart username for Ray/Reflection two-user setup."""
-    return "Reflection" if name == "Ray" else "Ray"
+    """Return counterpart username for the two-user setup (legacy + current)."""
+    mapping = {
+        "Ray": "Reflection",
+        "Reflection": "Ray",
+        "Ryota": "Koharu",
+        "Koharu": "Ryota",
+    }
+    return mapping.get(name, name)
 
 
 def _is_suppressed_clause(alias: str) -> str:
@@ -642,7 +649,7 @@ def login_page():
     ensure_head()
 
     ui.markdown("## **PRISM — Atelier**\nTwo lights meet, refract, and return as color.")
-    name = ui.select(["Ray", "Reflection"], label="User")
+    name = ui.select(["Ryota", "Koharu"], label="User")
     pw = ui.input("Passcode", password=True, password_toggle_button=True)
     
     def do_login():

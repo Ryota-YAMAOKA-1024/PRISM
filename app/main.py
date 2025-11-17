@@ -118,8 +118,6 @@ def init_db():
         d("DEBUG sqlite_version:", ver)
 
 init_db()
-os.system("python backup/auto_backup.py")
-
 session_state = {"user": None}
 
 # Lazily inject head tags at first page render (avoid creating UI in global scope)
@@ -264,6 +262,13 @@ def render_plain(text: str):
         sanitize=lambda s: s,  # NiceGUI v3 は callable を要求（True/False は不可）
     )
 
+def fmt_time(iso_str: str) -> str:
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        jst = dt.astimezone(timezone(timedelta(hours=9)))
+        return jst.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return iso_str[:16]
 def list_children(parent_id: int):
     with Session(engine) as s:
         return s.exec(
@@ -479,6 +484,43 @@ def render_inbox_slide(root_post: Post, pending_ids: set[int], session_user: str
 
 
 # --- 再帰レンダラ（ハイライト＆子描画のON/OFF対応）
+def render_card_visual(
+    p: Post,
+    session_user: str,
+    card_extra: str,
+    bind_like_button,
+):
+    # ----- CARD_VISUAL_START -----
+    with ui.card().classes(
+        f"w-full {card_extra} bg-white/95 border border-gray-200 rounded-xl shadow-sm"
+    ):
+        with ui.row().classes("w-full items-baseline justify-between"):
+            ui.label(p.type.upper()).classes(
+                "text-xs font-semibold tracking-wide text-gray-600"
+            )
+            ui.label(fmt_time(p.created_at)).classes(
+                "text-xs text-gray-400"
+            )
+
+        ui.label(f"by {p.author}").classes("text-xs text-gray-500 mb-1")
+
+        if p.file_path:
+            ui.image(p.file_path).classes("mt-2 w-full rounded")
+
+        if p.text:
+            render_plain(p.text)
+
+        with ui.row().classes("mt-2 items-center justify-between"):
+            liked_now = has_liked(p.id, session_user)
+            heart_btn = ui.button("❤️" if liked_now else "♡")
+            bind_like_button(heart_btn)
+            ui.button(
+                "Reflect",
+                on_click=lambda pid=p.id: ui.navigate.to(f"/reflect/{pid}"),
+            )
+    # ----- CARD_VISUAL_END -----
+
+
 def render_post_card(
     p: Post,
     session_user: str,
@@ -488,51 +530,29 @@ def render_post_card(
     render_children: bool = True,
     highlight_ids: set[int] | None = None,
 ):
-    """
-    任意の深さでスレッド表示するための再帰レンダラ。
-    indent_level に応じて左インデントと縦線を追加。
-    highlight=True のときカードを目立たせる。
-    render_children=False なら当該ノードのみ描画（子は描かない）。
-    """
-    # --- 追加: 時刻整形ヘルパー ---
-    def fmt_time(iso_str: str) -> str:
-        """ISO文字列を 'YYYY-MM-DD HH:MM' (JST) に変換"""
-        try:
-            dt = datetime.fromisoformat(iso_str)
-            # UTC → JST (+9時間)
-            jst = dt.astimezone(timezone(timedelta(hours=9)))
-            return jst.strftime("%Y-%m-%d %H:%M")
-        except Exception:
-            return iso_str[:16]
-
     indent_cls = "" if indent_level == 0 else f"pl-{min(12, 6 + 2*indent_level)} border-l border-gray-300"
     is_highlighted = bool(highlight or (highlight_ids and p.id in highlight_ids))
     card_extra = "border-2 border-amber-400 shadow-lg" if is_highlighted else ""
     with container, ui.column().classes(f"w-full max-w-xl {indent_cls} gap-3"):
-        with ui.card().classes(f"w-full {card_extra}"):
-            # ↓ ここだけ変更：p.created_at[:19] を fmt_time(...) に
-            ui.label(f"{p.type.upper()} · by {p.author} · {fmt_time(p.created_at)}")
-            if p.file_path:
-                ui.image(p.file_path).classes("w-full rounded")
-            if p.text:
-                render_plain(p.text)
+        def bind_like_button(btn):
+            def handler(pid=p.id, btn=btn):
+                try:
+                    now_liked = toggle_like(pid, session_user)
+                    btn.text = "❤️" if now_liked else "♡"
+                    btn.update()
+                    ui.notify("Light received ✨" if now_liked else "Light returned 🪽")
+                except Exception as e:
+                    ui.notify("Like failed", color="negative")
+                    d("ERROR on_like:", repr(e))
 
-            with ui.row():
-                liked_now = has_liked(p.id, session_user)
-                heart_btn = ui.button("❤️" if liked_now else "♡")
+            btn.on_click(handler)
 
-                def on_like_click(pid=p.id, btn=heart_btn):
-                    try:
-                        now_liked = toggle_like(pid, session_user)
-                        btn.text = "❤️" if now_liked else "♡"
-                        btn.update()
-                        ui.notify("Light received ✨" if now_liked else "Light returned 🪽")
-                    except Exception as e:
-                        ui.notify("Like failed", color="negative")
-                        d("ERROR on_like:", repr(e))
-
-                heart_btn.on_click(on_like_click)
-                ui.button("Reflect", on_click=lambda pid=p.id: ui.navigate.to(f"/reflect/{pid}"))
+        render_card_visual(
+            p=p,
+            session_user=session_user,
+            card_extra=card_extra,
+            bind_like_button=bind_like_button,
+        )
 
         # 子を取得して再帰的に描画（必要な場合のみ）
         if render_children:
@@ -958,6 +978,9 @@ def inbox_debug():
 # 静的ファイル（画像）を配信：絶対パスでマウント
 nice_app.add_static_files("/static", str(STATIC_DIR))
 
+# uvicorn から使う ASGI アプリ
 app = nice_app  # デプロイ用ASGIアプリ
 
-ui.run(title="PRISM", host="0.0.0.0", port=8080, reload=False)
+# ローカル開発のときだけ ui.run を実行
+if __name__ == "__main__":
+    ui.run(title="PRISM", host="0.0.0.0", port=8080, reload=False)
